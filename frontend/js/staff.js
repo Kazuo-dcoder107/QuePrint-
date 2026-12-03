@@ -1,6 +1,7 @@
 (() => {
   const app = $("#app"), top = $("#top");
-  const S = { user: Auth.user, cfg: null, stops: [], tab: "orders", filter: "active" };
+  const goLogin = () => location.replace("/staff/login.html");
+  const S = { user: ["staff", "admin"].includes(Auth.user?.role) ? Auth.user : null, cfg: null, stops: [], tab: "orders", filter: "active" };
   const FILTERS = [["active", "Active"], ["pending", "Pending"], ["processing", "Processing"], ["ready", "Ready"], ["failed", "Needs attention"], ["completed", "Completed"], ["cancelled", "Cancelled"], ["all", "All"]];
   const isAdmin = () => S.user?.role === "admin";
   const tabs = () => [["orders", "Orders"], ...(isAdmin() ? [["pricing", "Pricing and printer"], ["team", "Team"]] : [])];
@@ -14,24 +15,8 @@
 
   function render() {
     S.stops.forEach((s) => s()); S.stops = []; drawTop(); clear(app);
-    if (!S.user) return login();
+    if (!S.user) return goLogin();
     ({ orders: viewOrders, pricing: viewPricing, team: viewTeam }[S.tab] || viewOrders)();
-  }
-
-  /* ---------- login (FR1) ---------- */
-  function login() {
-    const email = h("input", { id: "e", type: "email", required: true, autocomplete: "username" }), pw = h("input", { id: "p", type: "password", required: true, autocomplete: "current-password" });
-    const err = h("p", { class: "small", style: "color:var(--magenta)", role: "alert" }), btn = h("button", { class: "btn primary" }, "Sign in");
-    app.append(h("form", { class: "card narrow stack", onsubmit: (e) => {
-      e.preventDefault(); err.textContent = "";
-      busy(btn, "Please wait", async () => {
-        try {
-          const r = await api("/auth/login", { method: "POST", body: { email: email.value, password: pw.value } });
-          if (r.user.role === "customer") { Auth.clear(); throw new Error("This page is for shop staff. Customers sign in on the main page."); }
-          Auth.set(r.token, r.user); S.user = r.user; S.tab = "orders"; render();
-        } catch (x) { err.textContent = x.message; }
-      });
-    } }, h("h1", null, "Staff sign in"), h("p", { class: "muted" }, "Use the account your shop admin created for you."), field("Email", email), field("Password", pw), err, btn));
   }
 
   /* ---------- Orders dashboard ---------- */

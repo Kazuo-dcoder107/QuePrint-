@@ -1,6 +1,7 @@
 import json
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
+from ..files import get_file_bytes
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from .. import config
@@ -60,8 +61,16 @@ def set_status(job_id: int, data: StatusIn, user=Depends(staff_only), db: Sessio
 def print_now(job_id: int, user=Depends(staff_only), db: Session = Depends(get_db)):
     """Send (or re-send) a job to the printer manually."""
     job = _job(db, job_id)
+
     if job.status not in ("pending", "processing", "failed"):
         raise HTTPException(409, "Only waiting, printing, or failed orders can be sent to the printer.")
+
+    if config.PRINTER_MODE == "windows_agent":
+        raise HTTPException(
+            409,
+            "Server-side printing is disabled. The Windows Print Agent handles queued jobs."
+        )
+
     ok, msg = print_job(db, job)
     return {"ok": ok, "message": msg, "job": job_out(db, job, staff=True)}
 
@@ -69,13 +78,27 @@ def print_now(job_id: int, user=Depends(staff_only), db: Session = Depends(get_d
 @router.get("/staff/jobs/{job_id}/file")
 def download(job_id: int, which: str = "print", user=Depends(staff_only), db: Session = Depends(get_db)):
     job = _job(db, job_id)
+
+    if which not in ("original", "print"):
+        raise HTTPException(422, "Invalid file selection.")
+
     name = job.stored_name if which == "original" else job.print_name
-    path = config.UPLOAD_DIR / name
-    if not path.exists():
-        raise HTTPException(404, "The file is missing from the server.")
+    data = get_file_bytes(name)
+
     if which == "original":
-        return FileResponse(path, filename=job.original_name)
-    return FileResponse(path, media_type="application/pdf", headers={"Content-Disposition": "inline"})
+        return Response(
+            content=data,
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="{job.original_name}"'
+            },
+        )
+
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "inline"},
+    )
 
 
 # ---------- admin ----------

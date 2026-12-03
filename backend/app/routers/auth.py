@@ -36,6 +36,11 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
         throttle_fail(key)
         raise HTTPException(401, "Incorrect email or password.")
     throttle_clear(key)
+    is_staff = user.role in ("staff", "admin")
+    if data.portal == "staff" and not is_staff:
+        raise HTTPException(403, "This sign-in is for shop staff. Customers sign in on the main page.")
+    if data.portal == "customer" and is_staff:
+        raise HTTPException(403, "This sign-in is for customers. Staff sign in on the Staff portal.")
     return {"token": create_token(user), "user": user_out(user)}
 
 

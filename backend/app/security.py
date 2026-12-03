@@ -1,7 +1,7 @@
 import hashlib, hmac, os, time
 from datetime import datetime, timedelta, timezone
 import jwt
-from fastapi import Depends, HTTPException
+from fastapi import Depends, Header, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 from . import config
@@ -71,3 +71,16 @@ def throttle_fail(key: str):
 
 def throttle_clear(key: str):
     _fails.pop(key, None)
+
+def require_print_agent(
+    agent_key: str | None = Header(default=None, alias="X-Print-Agent-Key"),
+):
+    if not config.PRINT_AGENT_KEY:
+        raise HTTPException(503, "Print Agent authentication is not configured.")
+
+    if not agent_key or not hmac.compare_digest(
+        agent_key, config.PRINT_AGENT_KEY
+    ):
+        raise HTTPException(401, "Invalid Print Agent credentials.")
+
+    return True

@@ -153,3 +153,20 @@ dialog::backdrop{background:rgba(22,32,46,.55)}
   .steps li{font-size:.72rem}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* sign-in pages (customer and staff share one layout) */
+.auth-page{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);min-height:100vh}
+.auth-brand{background:var(--ink);color:#fff;padding:2.5rem;display:flex;flex-direction:column;justify-content:center;gap:1rem}
+.auth-brand .logo{color:#fff;font-size:1.6rem}
+.auth-brand .dots{grid-template-columns:repeat(2,15px)} .auth-brand .dots i{width:15px;height:15px}
+.auth-brand .dots i:nth-child(4){background:#fff}
+.auth-brand h1{font-size:2.2rem;margin-top:1.5rem;max-width:14ch}
+.auth-brand p{color:#C5CEDA;max-width:36ch;font-size:1.05rem}
+.auth-side{display:flex;align-items:center;justify-content:center;padding:2rem 1rem}
+.auth-form{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:1.6rem;width:100%;max-width:420px}
+.auth-form>*+*{margin-top:.9rem}
+@media (max-width:760px){
+  .auth-page{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+  .auth-brand{padding:1.2rem 1.2rem 1.4rem;gap:.4rem} .auth-brand h1{font-size:1.4rem;margin-top:.6rem;max-width:none}
+  .auth-brand p{font-size:.95rem}
+}

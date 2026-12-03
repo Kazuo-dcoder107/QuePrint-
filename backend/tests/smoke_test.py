@@ -23,6 +23,11 @@ with TestClient(app) as c:
     email = f"stu{int(time.time())}@school.edu"
     cust = ok(c.post("/api/auth/register", json={"email": email, "full_name": "Test Student", "password": "password123"}), 201)["token"]
     admin = ok(c.post("/api/auth/login", json={"email": "admin@queprint.app", "password": "ChangeMe123!"}))["token"]
+    # portal separation: each account only signs in on its own portal
+    assert c.post("/api/auth/login", json={"email": email, "password": "password123", "portal": "staff"}).status_code == 403
+    assert c.post("/api/auth/login", json={"email": "admin@queprint.app", "password": "ChangeMe123!", "portal": "customer"}).status_code == 403
+    ok(c.post("/api/auth/login", json={"email": email, "password": "password123", "portal": "customer"}))
+    ok(c.post("/api/auth/login", json={"email": "admin@queprint.app", "password": "ChangeMe123!", "portal": "staff"}))
     cfg = ok(c.get("/api/config")); assert cfg["pricing"]["per_page"]["bw"] == 2.0
     print("estimate:", ok(c.post("/api/estimate", json={"pages": 10, "copies": 2, "sides": "double", "binding": "spiral"}))["total"])
 

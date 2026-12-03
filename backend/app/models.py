@@ -37,8 +37,8 @@ class Job(Base):
 
     # stored document (FR3-FR6)
     original_name: Mapped[str] = mapped_column(String(255))
-    stored_name: Mapped[str] = mapped_column(String(80))       # uploaded file on disk
-    print_name: Mapped[str] = mapped_column(String(80))        # PDF actually sent to printer
+    stored_name: Mapped[str] = mapped_column(String(80))       # uploaded file object key in Supabase Storage
+    print_name: Mapped[str] = mapped_column(String(80))        # printable PDF object key in Supabase Storage
     file_size: Mapped[int] = mapped_column(Integer)
     page_count: Mapped[int] = mapped_column(Integer)
 
@@ -75,3 +75,38 @@ class Setting(Base):
     __tablename__ = "settings"
     key: Mapped[str] = mapped_column(String(60), primary_key=True)
     value: Mapped[str] = mapped_column(Text)
+
+class PrintAgentTask(Base):
+    __tablename__ = "print_agent_tasks"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued','claimed','printing','completed','failed')",
+            name="ck_print_agent_tasks_status",
+        ),
+        Index("ix_print_agent_tasks_queue", "status", "created_at", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("print_jobs.id", ondelete="CASCADE"),
+        unique=True,
+        index=True,
+    )
+
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+
+    agent_id: Mapped[str | None] = mapped_column(String(100))
+    claim_token: Mapped[str | None] = mapped_column(String(100), unique=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    error_message: Mapped[str | None] = mapped_column(Text)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )

@@ -1,4 +1,4 @@
-import json
+﻿import json
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -7,9 +7,9 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from . import config, dispatcher
 from .database import Base, SessionLocal, engine
-from .models import Setting, User
+from .models import PrintAgentTask, Setting, User
 from .pricing import DEFAULT_PRICING
-from .routers import auth, customer, staff
+from .routers import auth, customer, staff, print_agent
 from .security import hash_password
 
 logging.basicConfig(level=logging.INFO)
@@ -29,7 +29,6 @@ def seed():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(engine)
     seed()
     dispatcher.start()
@@ -60,4 +59,5 @@ def health():
 app.include_router(auth.router)
 app.include_router(customer.router)
 app.include_router(staff.router)
+app.include_router(print_agent.router)
 app.mount("/", StaticFiles(directory=config.FRONTEND_DIR, html=True), name="frontend")

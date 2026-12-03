@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from .. import config
 from ..database import get_db
 from ..files import remove_files, store_upload
-from ..models import Job, Notification, User, utcnow
+from ..models import Job, Notification, PrintAgentTask, User, utcnow
 from ..pricing import estimate, get_pricing
 from ..schemas import ConfirmIn, EstimateIn
 from ..security import require_roles
@@ -64,13 +64,34 @@ def _own_job(db, user, job_id) -> Job:
     return job
 
 
+
 @router.post("/jobs", status_code=201)
 def upload_document(file: UploadFile = File(...), user: User = Depends(customer), db: Session = Depends(get_db)):
-    """FR3-6: validated upload, stored on the server as a draft until the customer confirms."""
+    """Validate and upload a document to private storage, then create a draft job."""
     info = store_upload(file)
-    job = Job(tracking_code=new_tracking_code(db), customer_id=user.id, status="draft", **info)
-    db.add(job); db.commit()
-    return job_out(db, job)
+
+    try:
+        job = Job(
+            tracking_code=new_tracking_code(db),
+            customer_id=user.id,
+            status="draft",
+            **info,
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+        return job_out(db, job)
+
+    except Exception:
+        db.rollback()
+
+        try:
+            remove_files(info["stored_name"], info["print_name"])
+        except Exception:
+            pass
+
+        raise
+
 
 
 @router.get("/jobs")
@@ -99,25 +120,39 @@ def confirm_job(job_id: int, data: ConfirmIn, user: User = Depends(customer), db
         est = estimate(job.page_count, data.model_dump(), get_pricing(db))
     except ValueError as e:
         raise HTTPException(422, str(e))
+
     for f in ("paper_size", "color_mode", "sides", "copies", "binding"):
         setattr(job, f, getattr(data, f))
+
     job.notes = (data.notes or "").strip() or None
     job.pickup_at, job.total_cost, job.confirmed_at = pickup, est["total"], utcnow()
+
+    if config.PRINTER_MODE == "windows_agent":
+        db.add(PrintAgentTask(job_id=job.id, status="queued"))
+
     change_status(db, job, "pending")
     return job_out(db, job)
-
 
 @router.post("/jobs/{job_id}/cancel")
 def cancel_job(job_id: int, user: User = Depends(customer), db: Session = Depends(get_db)):
     job = _own_job(db, user, job_id)
+
     if job.status == "draft":
-        remove_files(job.stored_name, job.print_name)
-        db.delete(job); db.commit()
+        stored_name = job.stored_name
+        print_name = job.print_name
+
+        db.delete(job)
+        db.commit()
+
+        remove_files(stored_name, print_name)
         return {"deleted": True}
+
     if job.status != "pending":
         raise HTTPException(409, "Only orders that have not started printing can be cancelled.")
+
     change_status(db, job, "cancelled")
     return job_out(db, job)
+
 
 
 @router.get("/notifications")

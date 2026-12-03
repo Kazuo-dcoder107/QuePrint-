@@ -11,6 +11,7 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
+    portal: str | None = Field(default=None, pattern="^(customer|staff)$")
 
 
 class StaffCreateIn(RegisterIn):

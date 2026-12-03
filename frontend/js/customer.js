@@ -1,6 +1,7 @@
 (() => {
   const app = $("#app"), top = $("#top");
-  const S = { cfg: null, user: Auth.user, stops: [], unread: 0, seen: new Set(), notes: [], panel: false };
+  const goLogin = () => location.replace("/login.html");
+  const S = { cfg: null, user: Auth.user?.role === "customer" ? Auth.user : null, stops: [], unread: 0, seen: new Set(), notes: [], panel: false };
   const W = { job: null, done: null, opts: null, est: null };   // new-print wizard state
   const TABS = [["new", "New print"], ["orders", "My orders"], ["track", "Track an order"], ["queue", "Live queue"]];
   const route = () => (location.hash.slice(1) || "new");
@@ -16,10 +17,10 @@
       h("nav", { class: "nav", "aria-label": "Main" }, TABS.map(([k, t]) => h("a", { href: "#" + k, class: r === k ? "on" : "", "aria-current": r === k ? "page" : null }, t))),
       h("div", { class: "userbox" }, bell, S.user
         ? [h("span", { class: "small muted" }, S.user.full_name), h("button", { class: "btn sm", onclick: logout }, "Sign out")]
-        : h("a", { class: "btn sm", href: "#new" }, "Sign in")));
+        : h("a", { class: "btn sm primary", href: "/login.html" }, "Sign in")));
   }
-  function logout() { Auth.clear(); S.user = null; S.notes = []; S.unread = 0; Object.assign(W, { job: null, done: null }); render(); }
-  window.addEventListener("qp:logout", () => { S.user = null; render(); });
+  function logout() { Auth.clear(); location.replace("/login.html"); }
+  window.addEventListener("qp:logout", goLogin);
   async function togglePanel() {
     S.panel = !S.panel; drawTop();
     if (S.panel && S.unread) { try { await api("/notifications/read", { method: "POST" }); S.unread = 0; } catch {} }
@@ -46,40 +47,9 @@
   }
   window.addEventListener("hashchange", render);
 
-  /* ---------- sign in / register ---------- */
-  function authCard(why) {
-    let mode = "login";
-    const box = h("div", { class: "card narrow" });
-    const draw = () => {
-      clear(box);
-      const email = h("input", { id: "em", type: "email", autocomplete: "email", required: true });
-      const pw = h("input", { id: "pw", type: "password", autocomplete: mode === "login" ? "current-password" : "new-password", required: true, minlength: 8 });
-      const name = h("input", { id: "nm", autocomplete: "name", required: true, minlength: 2 });
-      const err = h("p", { class: "small", style: "color:var(--magenta)", role: "alert" });
-      const btn = h("button", { class: "btn primary", type: "submit" }, mode === "login" ? "Sign in" : "Create account");
-      const form = h("form", { class: "stack", onsubmit: (e) => {
-        e.preventDefault(); err.textContent = "";
-        busy(btn, "Please wait", async () => {
-          try {
-            const body = mode === "login" ? { email: email.value, password: pw.value } : { email: email.value, password: pw.value, full_name: name.value };
-            const r = await api(mode === "login" ? "/auth/login" : "/auth/register", { method: "POST", body });
-            if (r.user.role !== "customer") { Auth.clear(); throw new Error("This page is for customers. Staff sign in on the Staff page."); }
-            Auth.set(r.token, r.user); S.user = r.user; render();
-          } catch (x) { err.textContent = x.message; }
-        });
-      } },
-        mode === "register" && field("Full name", name),
-        field("Email", email), field("Password", pw, mode === "register" ? "At least 8 characters." : null), err, btn);
-      box.append(h("h2", null, mode === "login" ? "Sign in to print" : "Create your account"), h("p", { class: "muted" }, why), form,
-        h("p", { class: "small" }, mode === "login" ? "New here? " : "Already registered? ",
-          h("button", { class: "link", onclick: () => { mode = mode === "login" ? "register" : "login"; draw(); } }, mode === "login" ? "Create an account" : "Sign in")));
-    };
-    draw(); return box;
-  }
-
   /* ---------- New print wizard ---------- */
   function viewNew() {
-    if (!S.user) return app.append(authCard("An account lets you track every order and get an alert when it is ready."));
+    if (!S.user) return goLogin();
     if (W.done) return app.append(doneView());
     app.append(W.job ? optionsView() : uploadView());
   }
@@ -202,7 +172,7 @@
 
   /* ---------- My orders ---------- */
   function viewOrders() {
-    if (!S.user) return app.append(authCard("Sign in to see your orders."));
+    if (!S.user) return goLogin();
     const list = h("div"); app.append(h("h1", null, "My orders"), list);
     let last = "";
     S.stops.push(poll(async () => {

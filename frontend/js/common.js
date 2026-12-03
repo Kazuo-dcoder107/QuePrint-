@@ -20,11 +20,12 @@ function h(tag, props, ...kids) {
 const put = (el, ...kids) => { for (const k of kids.flat(Infinity)) { if (k == null || k === false) continue; el.append(k.nodeType ? k : document.createTextNode(String(k))); } return el; };
 const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
 
-const Auth = {
-  get token() { return localStorage.getItem("qp_token"); },
-  get user() { try { return JSON.parse(localStorage.getItem("qp_user")); } catch { return null; } },
-  set(token, user) { localStorage.setItem("qp_token", token); localStorage.setItem("qp_user", JSON.stringify(user)); },
-  clear() { localStorage.removeItem("qp_token"); localStorage.removeItem("qp_user"); },
+const PORTAL = (document.body && document.body.dataset.portal) || "customer";
+const Auth = {   // separate saved sessions so customer and staff sign-ins never overwrite each other
+  get token() { return localStorage.getItem(`qp_${PORTAL}_token`); },
+  get user() { try { return JSON.parse(localStorage.getItem(`qp_${PORTAL}_user`)); } catch { return null; } },
+  set(token, user) { localStorage.setItem(`qp_${PORTAL}_token`, token); localStorage.setItem(`qp_${PORTAL}_user`, JSON.stringify(user)); },
+  clear() { localStorage.removeItem(`qp_${PORTAL}_token`); localStorage.removeItem(`qp_${PORTAL}_user`); },
 };
 
 async function api(path, { method = "GET", body, form, blob } = {}) {

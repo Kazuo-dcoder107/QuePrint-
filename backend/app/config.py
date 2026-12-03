@@ -19,12 +19,16 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "ChangeMe123!")
 ADMIN_NAME = os.getenv("ADMIN_NAME", "Shop Admin")
 
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", ROOT / "backend" / "storage"))
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_SECRET_KEY = os.getenv("SUPABASE_SECRET_KEY", "").strip()
+SUPABASE_STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "queprint-document").strip()
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "25"))
 MAX_PAGES = int(os.getenv("MAX_PAGES", "500"))
 CLAMSCAN = _bool("CLAMSCAN")
 
-PRINTER_MODE = os.getenv("PRINTER_MODE", "simulate")  # simulate | cups
+PRINTER_MODE = os.getenv("PRINTER_MODE", "simulate").strip().lower()  # simulate | cups | windows_agent
 PRINTER_NAME = os.getenv("PRINTER_NAME", "")
+PRINT_AGENT_KEY = os.getenv("PRINT_AGENT_KEY", "").strip()
 MAX_ACTIVE_PRINTING = int(os.getenv("MAX_ACTIVE_PRINTING", "3"))
 DISPATCH_INTERVAL = int(os.getenv("DISPATCH_INTERVAL", "5"))
 
