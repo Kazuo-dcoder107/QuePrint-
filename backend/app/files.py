@@ -1,8 +1,8 @@
 
-"""Controlled uploads backed by private Supabase Storage.
+"""Controlled uploads using the configured private document storage.
 
 Files are temporarily processed locally for validation and DOCX conversion.
-Validated originals and printable PDFs are then stored in Supabase Storage.
+Production uses private Supabase Storage; isolated tests may use local storage.
 """
 import re
 import shutil
@@ -26,12 +26,8 @@ MAX_BYTES = config.MAX_UPLOAD_MB * 1024 * 1024
 _storage_client = None
 
 
-def bad(msg: str):
-    raise HTTPException(422, msg)
-
-
 def _storage():
-    """Return a lazily initialized Supabase client."""
+    """Return a lazily initialized Supabase Storage bucket."""
     global _storage_client
 
     if _storage_client is None:
@@ -47,6 +43,19 @@ def _storage():
             raise HTTPException(503, "Document storage is unavailable.")
 
     return _storage_client.storage.from_(config.SUPABASE_STORAGE_BUCKET)
+
+
+def _local_object_path(name: str) -> Path:
+    """Resolve a safe filename inside the configured local upload directory."""
+    if not name or Path(name).name != name or name in (".", ".."):
+        raise HTTPException(404, "The document was not found.")
+
+    config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    return config.UPLOAD_DIR / name
+
+
+def bad(msg: str):
+    raise HTTPException(422, msg)
 
 
 def safe_display_name(name: str) -> str:
@@ -115,7 +124,15 @@ def _check_docx(path: Path):
 
 
 def _docx_to_pdf(src: Path, out_dir: Path) -> Path:
-    exe = shutil.which("soffice") or shutil.which("libreoffice")
+    exe = (
+        shutil.which("soffice")
+        or shutil.which("libreoffice")
+        or (
+            r"C:\Program Files\LibreOffice\program\soffice.com"
+            if Path(r"C:\Program Files\LibreOffice\program\soffice.com").exists()
+            else None
+        )
+    )
 
     if not exe:
         raise HTTPException(
@@ -151,7 +168,6 @@ def _docx_to_pdf(src: Path, out_dir: Path) -> Path:
 
     return pdf
 
-
 def _clamscan(path: Path):
     if not config.CLAMSCAN:
         return
@@ -175,8 +191,16 @@ def _clamscan(path: Path):
 
 
 def _upload_object(path: Path, object_name: str, content_type: str):
-    """Upload one file to the private bucket."""
+    """Save one file using the configured storage backend."""
     try:
+        if config.STORAGE_BACKEND == "local":
+            destination = _local_object_path(object_name)
+            shutil.copyfile(path, destination)
+            return
+
+        if config.STORAGE_BACKEND != "supabase":
+            raise HTTPException(503, "Invalid document storage configuration.")
+
         with open(path, "rb") as f:
             _storage().upload(
                 object_name,
@@ -259,7 +283,7 @@ def store_upload(upload: UploadFile) -> dict:
         except Exception:
             if uploaded_objects:
                 try:
-                    _storage().remove(uploaded_objects)
+                    remove_files(*uploaded_objects)
                 except Exception:
                     pass
 
@@ -267,11 +291,22 @@ def store_upload(upload: UploadFile) -> dict:
 
 
 def get_file_bytes(name: str) -> bytes:
-    """Download a private Storage object."""
+    """Download a document from the configured storage backend."""
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         raise HTTPException(404, "The document was not found.")
 
     try:
+        if config.STORAGE_BACKEND == "local":
+            path = _local_object_path(name)
+
+            if not path.is_file():
+                raise HTTPException(404, "The document is missing from local storage.")
+
+            return path.read_bytes()
+
+        if config.STORAGE_BACKEND != "supabase":
+            raise HTTPException(503, "Invalid document storage configuration.")
+
         data = _storage().download(name)
 
         if not isinstance(data, bytes):
@@ -279,12 +314,14 @@ def get_file_bytes(name: str) -> bytes:
 
         return data
 
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(404, "The document is missing from secure storage.")
 
 
 def remove_files(*names: str):
-    """Delete objects from private Supabase Storage."""
+    """Delete documents from the configured storage backend."""
     unique_names = list({
         n for n in names
         if n and "/" not in n and "\\" not in n and n not in (".", "..")
@@ -294,7 +331,17 @@ def remove_files(*names: str):
         return
 
     try:
+        if config.STORAGE_BACKEND == "local":
+            for name in unique_names:
+                _local_object_path(name).unlink(missing_ok=True)
+            return
+
+        if config.STORAGE_BACKEND != "supabase":
+            raise HTTPException(503, "Invalid document storage configuration.")
+
         _storage().remove(unique_names)
+
+    except HTTPException:
+        raise
     except Exception:
-        # Do not silently claim successful cleanup.
         raise HTTPException(503, "Document cleanup failed. Please try again.")

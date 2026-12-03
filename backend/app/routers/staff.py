@@ -144,3 +144,24 @@ def toggle_user(user_id: int, body: dict, user=Depends(admin_only), db: Session 
     target.is_active = bool(body.get("is_active"))
     db.commit()
     return {"ok": True}
+
+
+@router.delete("/admin/users/{user_id}")
+def delete_staff(user_id: int, user=Depends(admin_only), db: Session = Depends(get_db)):
+    target = db.get(User, user_id)
+    if not target or target.role == "customer":
+        raise HTTPException(404, "Staff account not found.")
+
+    if target.id == user.id:
+        raise HTTPException(409, "You cannot delete your own account.")
+
+    if target.role == "admin" and target.is_active:
+        active_admins = db.scalars(
+            select(User).where(User.role == "admin", User.is_active.is_(True))
+        ).all()
+        if len(active_admins) <= 1:
+            raise HTTPException(409, "You cannot delete the last active admin.")
+
+    target.is_active = False
+    db.commit()
+    return {"ok": True, "message": "Staff account deactivated. History preserved."}

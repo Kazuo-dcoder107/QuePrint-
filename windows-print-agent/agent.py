@@ -1,8 +1,15 @@
+"""QuePrint Windows Print Agent.
+
+Polls the backend for claimed jobs, downloads their validated print PDF, submits
+it to SumatraPDF, and reports the result. A task is never automatically
+reprinted after printing has started because the physical outcome may be
+ambiguous after a network or process failure.
+"""
 import logging
+import subprocess
 import tempfile
 import time
 from pathlib import Path
-import subprocess
 
 import requests
 
@@ -14,6 +21,12 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(message)s",
 )
 log = logging.getLogger("queprint-agent")
+
+ALLOWED_PAPER_SIZES = {"A4", "A3", "Letter", "Legal"}
+ALLOWED_COLOR_MODES = {"bw", "color"}
+ALLOWED_SIDES = {"single", "double"}
+MAX_COPIES = 500
+CHUNK_SIZE = 1024 * 1024
 
 
 def headers(claim_token=None):
@@ -27,18 +40,63 @@ def headers(claim_token=None):
 
 
 def check_configuration():
+    config.validate_transport()
+
     if not config.AGENT_KEY:
         raise RuntimeError(
             "Missing QUEPRINT_PRINT_AGENT_KEY environment variable."
         )
 
+    if not config.AGENT_ID or len(config.AGENT_ID) > 100:
+        raise RuntimeError("QUEPRINT_AGENT_ID must contain 1 to 100 characters.")
+
     if not config.SUMATRA_PATH.is_file():
+        raise RuntimeError(f"SumatraPDF not found: {config.SUMATRA_PATH}")
+
+    if not config.PRINTER_NAME:
+        raise RuntimeError("Printer name is not configured.")
+
+
+def validate_task(task):
+    """Reject malformed job data before invoking the local print program."""
+    if not isinstance(task, dict):
+        raise RuntimeError("The backend returned an invalid print task.")
+
+    try:
+        task_id = int(task["task_id"])
+        job_id = int(task["job_id"])
+        page_count = int(task["page_count"])
+        copies = int(task["copies"])
+    except (KeyError, TypeError, ValueError):
         raise RuntimeError(
-            f"SumatraPDF not found: {config.SUMATRA_PATH}"
+            "The print task is missing valid identifiers, page count, or copy count."
         )
 
-    if not config.PRINTER_NAME.strip():
-        raise RuntimeError("Printer name is not configured.")
+    if task_id <= 0 or job_id <= 0:
+        raise RuntimeError("The print task contains an invalid task or job ID.")
+
+    if page_count < 1 or page_count > 500:
+        raise RuntimeError("The print task contains an invalid page count.")
+
+    if copies < 1 or copies > MAX_COPIES:
+        raise RuntimeError("The print task contains an invalid copy count.")
+
+    if task.get("paper_size") not in ALLOWED_PAPER_SIZES:
+        raise RuntimeError("The print task contains an unsupported paper size.")
+
+    if task.get("color_mode") not in ALLOWED_COLOR_MODES:
+        raise RuntimeError("The print task contains an unsupported color mode.")
+
+    if task.get("sides") not in ALLOWED_SIDES:
+        raise RuntimeError("The print task contains an unsupported page-side setting.")
+
+    if not isinstance(task.get("claim_token"), str) or not task["claim_token"]:
+        raise RuntimeError("The print task is missing its claim token.")
+
+    if not isinstance(task.get("tracking_code"), str) or not task["tracking_code"]:
+        raise RuntimeError("The print task is missing its tracking code.")
+
+    return task
 
 
 def claim_task(session):
@@ -48,26 +106,72 @@ def claim_task(session):
         timeout=config.REQUEST_TIMEOUT,
     )
     response.raise_for_status()
-    return response.json().get("task")
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise RuntimeError("The backend returned an invalid claim response.")
+
+    task = payload.get("task")
+    return validate_task(task) if task is not None else None
 
 
 def download_pdf(session, task):
-    response = session.get(
+    url = (
         f"{config.BACKEND_URL}/api/print-agent/"
-        f"{task['task_id']}/download",
-        headers=headers(task["claim_token"]),
-        timeout=config.REQUEST_TIMEOUT,
+        f"{task['task_id']}/download"
     )
-    response.raise_for_status()
+    response = session.get(
+        url,
+        headers=headers(task["claim_token"]),
+        timeout=config.DOWNLOAD_TIMEOUT,
+        stream=True,
+    )
 
-    if not response.content.startswith(b"%PDF-"):
-        raise RuntimeError("Downloaded document is not a valid PDF.")
+    temporary_path = None
+    try:
+        response.raise_for_status()
 
-    with tempfile.NamedTemporaryFile(
-        suffix=".pdf", delete=False
-    ) as temporary:
-        temporary.write(response.content)
-        return Path(temporary.name)
+        content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type and content_type != "application/pdf":
+            raise RuntimeError("The backend did not return a PDF document.")
+
+        max_bytes = config.MAX_DOWNLOAD_MB * 1024 * 1024
+        declared_size = response.headers.get("Content-Length")
+        if declared_size:
+            try:
+                if int(declared_size) > max_bytes:
+                    raise RuntimeError("The downloaded document exceeds the configured size limit.")
+            except ValueError:
+                raise RuntimeError("The backend returned an invalid document size.")
+
+        total = 0
+        prefix = bytearray()
+
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as temporary:
+            temporary_path = Path(temporary.name)
+            for chunk in response.iter_content(chunk_size=CHUNK_SIZE):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
+                    raise RuntimeError("The downloaded document exceeds the configured size limit.")
+                if len(prefix) < 5:
+                    prefix.extend(chunk[: 5 - len(prefix)])
+                temporary.write(chunk)
+
+        if bytes(prefix) != b"%PDF-":
+            raise RuntimeError("Downloaded document is not a valid PDF.")
+
+        if total == 0:
+            raise RuntimeError("The backend returned an empty document.")
+
+        return temporary_path
+
+    except Exception:
+        if temporary_path:
+            temporary_path.unlink(missing_ok=True)
+        raise
+    finally:
+        response.close()
 
 
 def start_task(session, task):
@@ -81,6 +185,7 @@ def start_task(session, task):
 
 
 def print_pdf(pdf_path, task):
+    validate_task(task)
     settings = [
         f"copies={int(task['copies'])}",
         "monochrome" if task["color_mode"] == "bw" else "color",
@@ -120,7 +225,10 @@ def print_pdf(pdf_path, task):
             or f"SumatraPDF exited with code {completed.returncode}."
         )
 
-    log.info("SumatraPDF completed submission for %s", task["tracking_code"])
+    log.info(
+        "SumatraPDF accepted the submission for %s; verify the printer output if needed.",
+        task["tracking_code"],
+    )
 
 
 def report_result(session, task, success, error=None):
@@ -139,8 +247,10 @@ def report_result(session, task, success, error=None):
 
 
 def process_task(session, task):
+    validate_task(task)
     pdf_path = None
     printing_started = False
+    print_command_completed = False
 
     log.info(
         "Claimed task %s for job %s (%s)",
@@ -152,11 +262,12 @@ def process_task(session, task):
     try:
         pdf_path = download_pdf(session, task)
 
-        # Only start printing after the PDF has downloaded successfully.
+        # Only start printing after the PDF has downloaded and passed validation.
         start_task(session, task)
         printing_started = True
 
         print_pdf(pdf_path, task)
+        print_command_completed = True
 
         result = report_result(session, task, True)
         log.info("Print result: %s", result)
@@ -164,23 +275,28 @@ def process_task(session, task):
     except Exception as exc:
         log.exception("Task %s failed", task["task_id"])
 
-        if printing_started:
+        if printing_started and not print_command_completed:
             try:
-                result = report_result(
-                    session, task, False, str(exc)
-                )
+                result = report_result(session, task, False, str(exc))
                 log.info("Failure reported: %s", result)
             except Exception:
-                # Do not retry physical printing. It may already
-                # have reached the printer.
+                # Never automatically retry physical printing after start; the
+                # page may already have reached the printer despite the error.
                 log.exception(
-                    "Could not report result. Manual inspection required."
+                    "Could not report result. Manual inspection is required before retrying."
                 )
-        else:
-            # The task remains claimed and will become reclaimable
-            # when its claim lease expires.
+        elif print_command_completed:
+            # The printer command completed successfully. If the success report
+            # failed, do not send a contradictory failure report: the backend
+            # may already have accepted the success response. Reconcile manually.
             log.error(
-                "Printing never started. Claim will expire for task %s.",
+                "Print command completed, but its success report was not confirmed. "
+                "Manual status reconciliation is required; do not reprint automatically."
+            )
+        else:
+            # The backend can safely reclaim this task after its claim lease expires.
+            log.error(
+                "Printing did not start. Claim will expire for task %s.",
                 task["task_id"],
             )
 
@@ -196,32 +312,36 @@ def main():
     check_configuration()
 
     session = requests.Session()
+    session.headers.update({"User-Agent": "QuePrint-Windows-Agent/1.0"})
 
     log.info("QuePrint Windows Print Agent starting")
     log.info("Backend: %s", config.BACKEND_URL)
     log.info("Agent ID: %s", config.AGENT_ID)
     log.info("Printer: %s", config.PRINTER_NAME)
 
-    while True:
-        try:
-            task = claim_task(session)
+    try:
+        while True:
+            try:
+                task = claim_task(session)
 
-            if task:
-                process_task(session, task)
-            else:
+                if task:
+                    process_task(session, task)
+                else:
+                    time.sleep(config.POLL_INTERVAL)
+
+            except requests.RequestException:
+                log.exception("Backend connection error")
                 time.sleep(config.POLL_INTERVAL)
 
-        except requests.RequestException:
-            log.exception("Backend connection error")
-            time.sleep(config.POLL_INTERVAL)
+            except KeyboardInterrupt:
+                log.info("Print Agent stopped.")
+                break
 
-        except KeyboardInterrupt:
-            log.info("Print Agent stopped.")
-            break
-
-        except Exception:
-            log.exception("Unexpected agent error")
-            time.sleep(config.POLL_INTERVAL)
+            except Exception:
+                log.exception("Unexpected agent error")
+                time.sleep(config.POLL_INTERVAL)
+    finally:
+        session.close()
 
 
 if __name__ == "__main__":

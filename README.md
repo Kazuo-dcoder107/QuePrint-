@@ -200,6 +200,8 @@ SUPABASE\_STORAGE\_BUCKET=queprint-document
 
 UPLOAD\_DIR=
 
+STORAGE\_BACKEND=supabase
+
 
 
 MAX\_UPLOAD\_MB=25
@@ -228,11 +230,22 @@ MIN\_PICKUP\_MINUTES=30
 
 SHOP\_NAME=QuePrint
 
+
+# Gmail SMTP email verification (use a Google App Password)
+SMTP\_HOST=smtp.gmail.com
+SMTP\_PORT=587
+SMTP\_USERNAME=
+SMTP\_PASSWORD=
+SMTP\_FROM\_EMAIL=
+SMTP\_USE\_TLS=true
+
 ```
 
 
 
 Use your actual database and Supabase configuration locally. Never commit `.env` or expose secret credentials.
+
+Customer registration requires email verification. For Gmail, enable 2-Step Verification on the sending Google account and use a Google App Password for `SMTP_PASSWORD`; set `SMTP_USERNAME` and `SMTP_FROM_EMAIL` to the sending Gmail address. Keep the App Password private and never commit it.
 
 
 
@@ -297,6 +310,8 @@ Required Supabase environment variables:
 \- `SUPABASE\_SECRET\_KEY`
 
 \- `SUPABASE\_STORAGE\_BUCKET`
+- `STORAGE\_BACKEND=supabase`
+- `SMTP\_HOST`, `SMTP\_PORT`, `SMTP\_USERNAME`, `SMTP\_PASSWORD`, `SMTP\_FROM\_EMAIL`, `SMTP\_USE\_TLS`
 
 
 
@@ -420,7 +435,24 @@ pip install requests
 
 
 
-Configure the backend URL, agent ID, and printer name through environment variables or `config.py`.
+Configure the agent through environment variables in the same PowerShell session before starting it:
+
+```powershell
+$env:QUEPRINT_BACKEND_URL = "https://queprint.onrender.com"
+$env:QUEPRINT_AGENT_ID = "queprint-windows-agent-01"
+$env:QUEPRINT_PRINT_AGENT_KEY = "<same secret as backend PRINT_AGENT_KEY>"
+$env:QUEPRINT_PRINTER_NAME = "HP Smart Tank 210-220 series [HP8F59FC]"
+$env:SUMATRA_PATH = "$env:LOCALAPPDATA\SumatraPDF\SumatraPDF.exe"
+python .\agent.py
+```
+
+Use the exact printer queue name shown by Windows. Remote backend connections must use HTTPS; plain HTTP is accepted only for a local development server. Never put the agent key in source code or commit it.
+
+Optional tuning variables are `QUEPRINT_POLL_INTERVAL` (default 5 seconds), `QUEPRINT_REQUEST_TIMEOUT` (30 seconds), `QUEPRINT_DOWNLOAD_TIMEOUT` (120 seconds), `QUEPRINT_PRINT_TIMEOUT` (600 seconds), and `QUEPRINT_MAX_DOWNLOAD_MB` (100 MB). Values must be positive integers.
+
+The agent validates task identifiers, page count, copy count, and print options before invoking SumatraPDF, streams downloads to a temporary PDF with a size limit, and removes the temporary file afterward. If a failure occurs after printing has started, the agent does not automatically retry because the document may already have reached the printer. If the print command succeeds but the success report cannot be confirmed, the agent does not send a contradictory failure report; reconcile the job status and inspect the printer output before manually retrying.
+
+A successful SumatraPDF process exit means the print submission completed from the agent's perspective. Confirm that paper actually came out during the first real-printer test.
 
 
 
@@ -489,6 +521,8 @@ Configure the required environment variables in Render:
 \- `SUPABASE\_SECRET\_KEY`
 
 \- `SUPABASE\_STORAGE\_BUCKET`
+- `STORAGE\_BACKEND=supabase`
+- `SMTP\_HOST`, `SMTP\_PORT`, `SMTP\_USERNAME`, `SMTP\_PASSWORD`, `SMTP\_FROM\_EMAIL`, `SMTP\_USE\_TLS`
 
 \- `PRINTER\_MODE`
 
@@ -518,49 +552,38 @@ Use HTTPS for production access. Never expose the production service using plain
 
 \## Testing
 
-
-
-Run backend tests from the backend directory.
-
-
+Run the end-to-end smoke test from the backend directory:
 
 ```powershell
-
-python -m tests.smoke\_test
-
-python -m tests.print\_agent\_test
-
+python -m tests.smoke_test
 ```
 
+The smoke test prompts for the password of the dedicated local PostgreSQL role
+`queprint_smoke`. It connects only to `localhost` and the `queprint_smoke_test`
+database, creates a unique PostgreSQL schema and local upload directory for
+that run, uses local file storage, and forces `PRINTER_MODE=simulate`. It does
+not use production Supabase Storage or production database records.
 
+The DOCX portion requires LibreOffice to be installed.
 
-The Print Agent tests verify:
+The Windows Print Agent has offline unit tests (16 tests at this release). These do not contact the
+backend or printer and can be run from the agent directory:
 
+```powershell
+cd windows-print-agent
+python -m pytest -q
+```
 
+The Windows Print Agent integration test is separate and has strict safety
+checks. Run it only after configuring the dedicated `queprint_test` database,
+the `queprint-document-test` storage bucket, `PRINTER_MODE=windows_agent`, and
+a test `PRINT_AGENT_KEY`:
 
-\- Authentication
+```powershell
+python -m tests.print_agent_test
+```
 
-\- Task claiming
-
-\- Claim token validation
-
-\- Document download
-
-\- Print start
-
-\- Successful completion
-
-\- Failed printing
-
-\- Expired claim recovery
-
-\- Prevention of automatic retry for expired printing tasks
-
-
-
-Tests should use a separate test database and test storage bucket, not production resources.
-
-
+Never run either test with production credentials or production storage.
 
 \## System Workflow
 

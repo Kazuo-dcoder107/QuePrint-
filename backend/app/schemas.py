@@ -37,3 +37,12 @@ class ConfirmIn(OptionsIn):
 
 class StatusIn(BaseModel):
     status: str
+
+
+class VerifyEmailIn(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class ResendVerificationIn(BaseModel):
+    email: EmailStr

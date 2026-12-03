@@ -1,9 +1,89 @@
-"""End-to-end smoke test. Run from backend/:  python -m tests.smoke_test"""
-import io, time
+"""Isolated end-to-end smoke test.
+
+Run from backend/:  python -m tests.smoke_test
+
+This test deliberately overrides production configuration BEFORE importing
+the application. It uses only the dedicated local queprint_smoke_test database
+and a separate local document directory.
+"""
+import getpass
+import io
+import os
+import time
+import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import quote_plus
+
+import psycopg2
+
 from fastapi.testclient import TestClient
+from sqlalchemy.engine import make_url
 from pypdf import PdfWriter
+
+
+# Never allow this test to inherit the production .env database or storage.
+db_password = getpass.getpass(
+    "Password for local PostgreSQL role 'queprint_smoke': "
+)
+if not db_password:
+    raise RuntimeError("A local smoke-test database password is required.")
+
+# Give every run its own PostgreSQL schema so previous test data cannot
+# affect queue positions or dispatch assertions.
+run_id = uuid.uuid4().hex
+schema_name = f"smoke_{run_id}"
+
+connection = psycopg2.connect(
+    dbname="queprint_smoke_test",
+    user="queprint_smoke",
+    password=db_password,
+    host="localhost",
+    port=5432,
+)
+try:
+    with connection.cursor() as cursor:
+        cursor.execute(f'CREATE SCHEMA "{schema_name}"')
+    connection.commit()
+finally:
+    connection.close()
+
+os.environ["DATABASE_URL"] = (
+    "postgresql+psycopg2://queprint_smoke:"
+    f"{quote_plus(db_password)}@localhost:5432/queprint_smoke_test"
+    f"?options={quote_plus('-csearch_path=' + schema_name)}"
+)
+os.environ["STORAGE_BACKEND"] = "local"
+os.environ["UPLOAD_DIR"] = str(
+    Path(__file__).resolve().parents[1] / "storage-smoke-test" / run_id
+)
+os.environ["PRINTER_MODE"] = "simulate"
+os.environ["SECRET_KEY"] = "local-smoke-test-secret-do-not-use-in-production"
+os.environ["ADMIN_EMAIL"] = "admin@queprint.app"
+os.environ["ADMIN_PASSWORD"] = "ChangeMe123!"
+os.environ["ADMIN_NAME"] = "QuePrint Smoke Test Admin"
+
+# Import the application only after all isolation overrides are in place.
+from app import config
 from app.main import app
+from app.routers import auth as auth_router
+
+test_db_url = make_url(config.DATABASE_URL)
+if (
+    test_db_url.host not in ("localhost", "127.0.0.1")
+    or test_db_url.database != "queprint_smoke_test"
+    or config.STORAGE_BACKEND != "local"
+    or config.PRINTER_MODE != "simulate"
+):
+    raise RuntimeError("SAFETY STOP: Smoke test isolation failed.")
+
+test_email_code = {}
+
+def capture_verification_email(email, code):
+    test_email_code["email"] = email
+    test_email_code["code"] = code
+
+auth_router.send_verification_email = capture_verification_email
 
 
 def pdf_bytes(pages=3):
@@ -21,7 +101,30 @@ def ok(r, code=200):
 with TestClient(app) as c:
     H = lambda t: {"Authorization": f"Bearer {t}"}
     email = f"stu{int(time.time())}@school.edu"
-    cust = ok(c.post("/api/auth/register", json={"email": email, "full_name": "Test Student", "password": "password123"}), 201)["token"]
+    registration = ok(
+        c.post(
+            "/api/auth/register",
+            json={
+                "email": email,
+                "full_name": "Test Student",
+                "password": "password123",
+            },
+        ),
+        201,
+    )
+
+    assert registration["email"] == email
+    assert test_email_code["email"] == email
+
+    cust = ok(
+        c.post(
+            "/api/auth/verify",
+            json={
+                "email": email,
+                "code": test_email_code["code"],
+            },
+        )
+    )["token"]
     admin = ok(c.post("/api/auth/login", json={"email": "admin@queprint.app", "password": "ChangeMe123!"}))["token"]
     # portal separation: each account only signs in on its own portal
     assert c.post("/api/auth/login", json={"email": email, "password": "password123", "portal": "staff"}).status_code == 403
@@ -77,8 +180,18 @@ with TestClient(app) as c:
 
     # DOCX via LibreOffice
     import shutil, subprocess, tempfile, pathlib
-    d = tempfile.mkdtemp(); pathlib.Path(d, "n.txt").write_text("Hello QuePrint\n" * 5)
-    subprocess.run(["soffice", "--headless", "--convert-to", "docx", "--outdir", d, f"{d}/n.txt"], capture_output=True, timeout=120)
+    soffice = (
+        shutil.which("soffice")
+        or shutil.which("libreoffice")
+        or (
+            r"C:\\Program Files\\LibreOffice\\program\\soffice.com"
+            if pathlib.Path(r"C:\\Program Files\\LibreOffice\\program\\soffice.com").exists()
+            else None
+        )
+    )
+    assert soffice, "LibreOffice is required for the DOCX smoke test."
+    d = tempfile.mkdtemp(); pathlib.Path(d, "n.txt").write_text("Hello QuePrint\\n" * 5)
+    subprocess.run([soffice, "--headless", "--convert-to", "docx", "--outdir", d, f"{d}/n.txt"], capture_output=True, timeout=120, check=True)
     docx = pathlib.Path(d, "n.docx").read_bytes()
     dj = ok(c.post("/api/jobs", files={"file": ("n.docx", docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")}, headers=H(cust)), 201)
     print("docx pages:", dj["page_count"]); assert dj["page_count"] >= 1

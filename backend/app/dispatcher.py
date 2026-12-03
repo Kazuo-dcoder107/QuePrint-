@@ -68,7 +68,7 @@ def cleanup_drafts():
         ).all()
 
         for job in old:
-            # Remove the Supabase objects before deleting the database row.
+            # Remove stored document objects before deleting the database row.
             # If storage cleanup fails, leave the draft for a later retry.
             remove_files(job.stored_name, job.print_name)
             db.delete(job)

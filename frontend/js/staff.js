@@ -125,18 +125,107 @@
   /* ---------- Admin: team ---------- */
   async function viewTeam() {
     const list = h("div", { class: "card" });
+
     const draw = async () => {
-      const users = await api("/admin/users"); clear(list).append(h("h2", null, "Staff accounts"), h("table", { class: "table" }, h("thead", null, h("tr", null, ["Name", "Email", "Role", ""].map((t) => h("th", null, t)))),
-        h("tbody", null, users.map((u) => h("tr", null, h("td", { "data-label": "Name" }, u.full_name), h("td", { "data-label": "Email" }, u.email), h("td", { "data-label": "Role" }, u.role + (u.is_active ? "" : " (inactive)")),
-          h("td", null, u.id !== S.user.id && h("button", { class: "btn sm", onclick: async () => { try { await api("/admin/users/" + u.id, { method: "PATCH", body: { is_active: !u.is_active } }); draw(); } catch (x) { toast(x.message, true); } } }, u.is_active ? "Deactivate" : "Activate")))))));
+      const users = await api("/admin/users");
+
+      clear(list).append(
+        h("h2", null, "Staff accounts"),
+        h("table", { class: "table" },
+          h("thead", null,
+            h("tr", null, ["Name", "Email", "Role", ""].map((t) => h("th", null, t)))
+          ),
+          h("tbody", null, users.map((u) =>
+            h("tr", null,
+              h("td", { "data-label": "Name" }, u.full_name),
+              h("td", { "data-label": "Email" }, u.email),
+              h("td", { "data-label": "Role" }, u.role + (u.is_active ? "" : " (inactive)")),
+              h("td", null,
+                u.id !== S.user.id && h("button", {
+                  class: "btn sm",
+                  onclick: async () => {
+                    try {
+                      await api("/admin/users/" + u.id, {
+                        method: "PATCH",
+                        body: { is_active: !u.is_active }
+                      });
+                      toast(u.is_active ? "Account deactivated" : "Account activated");
+                      await draw();
+                    } catch (x) {
+                      toast(x.message, true);
+                    }
+                  }
+                }, u.is_active ? "Deactivate" : "Activate"),
+
+                u.id !== S.user.id && u.is_active && h("button", {
+                  class: "btn sm danger",
+                  onclick: async () => {
+                    if (!window.confirm(
+                      "Delete " + u.full_name + "'s team account? Their account will be deactivated, but print-job history will be preserved."
+                    )) return;
+
+                    try {
+                      await api("/admin/users/" + u.id, { method: "DELETE" });
+                      toast("Account deleted. History preserved.");
+                      await draw();
+                    } catch (x) {
+                      toast(x.message, true);
+                    }
+                  }
+                }, "Delete")
+              )
+            )
+          ))
+        )
+      );
     };
-    const f = { n: h("input", { id: "tn", required: true, minlength: 2 }), e: h("input", { id: "te", type: "email", required: true }), p: h("input", { id: "tp", type: "password", required: true, minlength: 8, autocomplete: "new-password" }),
-      r: h("select", { id: "tr" }, h("option", { value: "staff" }, "Staff (operator)"), h("option", { value: "admin" }, "Admin")) };
-    const form = h("form", { class: "card stack", onsubmit: async (e) => {
-      e.preventDefault();
-      try { await api("/admin/users", { method: "POST", body: { full_name: f.n.value, email: f.e.value, password: f.p.value, role: f.r.value } }); toast("Account created"); e.target.reset(); draw(); } catch (x) { toast(x.message, true); }
-    } }, h("h2", null, "Add a team member"), field("Full name", f.n), field("Email", f.e), field("Temporary password", f.p, "At least 8 characters."), field("Role", f.r), h("div", null, h("button", { class: "btn primary" }, "Create account")));
-    app.append(h("h1", null, "Team"), h("div", { class: "grid cols" }, list, form)); draw().catch((e) => toast(e.message, true));
+
+    const f = {
+      n: h("input", { id: "tn", required: true, minlength: 2 }),
+      e: h("input", { id: "te", type: "email", required: true }),
+      p: h("input", { id: "tp", type: "password", required: true, minlength: 8, autocomplete: "new-password" }),
+      r: h("select", { id: "tr" },
+        h("option", { value: "staff" }, "Staff (operator)"),
+        h("option", { value: "admin" }, "Admin")
+      )
+    };
+
+    const form = h("form", {
+      class: "card stack",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          await api("/admin/users", {
+            method: "POST",
+            body: {
+              full_name: f.n.value,
+              email: f.e.value,
+              password: f.p.value,
+              role: f.r.value
+            }
+          });
+          toast("Account created");
+          e.target.reset();
+          await draw();
+        } catch (x) {
+          toast(x.message, true);
+        }
+      }
+    },
+      h("h2", null, "Add a team member"),
+      field("Full name", f.n),
+      field("Email", f.e),
+      field("Temporary password", f.p, "At least 8 characters."),
+      field("Role", f.r),
+      h("div", null, h("button", { class: "btn primary" }, "Create account"))
+    );
+
+    app.append(
+      h("h1", null, "Team"),
+      h("div", { class: "grid cols" }, list, form)
+    );
+
+    draw().catch((e) => toast(e.message, true));
   }
 
   api("/config").then((c) => { S.cfg = c; setCurrency(c.pricing.currency); document.title = c.shop_name + " Staff"; render(); }).catch((e) => app.append(h("div", { class: "card empty" }, e.message)));

@@ -1,4 +1,4 @@
-﻿"""Printer connectivity using documents stored in private Supabase Storage."""
+"""Printer connectivity using documents from the configured storage backend."""
 import subprocess
 import tempfile
 from pathlib import Path
