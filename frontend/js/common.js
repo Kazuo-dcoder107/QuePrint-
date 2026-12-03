@@ -1,5 +1,6 @@
 /* Shared helpers: DOM builder, API client, formatting, dialogs, polling. No innerHTML anywhere (XSS-safe). */
 const $ = (s, r = document) => r.querySelector(s);
+const API_BASE = "https://queprint.onrender.com";
 
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -35,7 +36,7 @@ async function api(path, { method = "GET", body, form, blob } = {}) {
   if (form) payload = form;
   else if (body !== undefined) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(body); }
   let res;
-  try { res = await fetch("/api" + path, { method, headers, body: payload }); }
+  try { res = await fetch(API_BASE + "/api" + path, { method, headers, body: payload }); }
   catch { throw new Error("Cannot reach the server. Check your connection and try again."); }
   if (res.status === 401 && Auth.token) { Auth.clear(); window.dispatchEvent(new Event("qp:logout")); }
   if (!res.ok) {
