@@ -792,3 +792,26 @@ Queue ordering uses confirmation time.
 \- Automated backup scheduling
 
 \- Improved print-job recovery and monitoring
+
+## Windows Print Agent: printer completion confirmation
+
+The Windows Print Agent now waits for the Windows printer spooler to expose the
+submitted job and then confirm that it has completed (or left the active queue)
+before reporting success to the QuePrint backend. This prevents the website from
+showing **Ready for Pickup** immediately after SumatraPDF merely submits a job.
+
+On the Windows computer that runs the agent, update its dependencies after
+replacing the project files:
+
+```powershell
+cd windows-print-agent
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python agent.py
+```
+
+The agent requires `pywin32` to read the Windows printer queue. If a job cannot
+be observed or completion cannot be confirmed, it reports an error rather than
+marking the order ready prematurely. Windows spooler completion is the strongest
+confirmation available through this queue integration; it is not a physical
+paper-output sensor, so staff should still verify the printed pages.

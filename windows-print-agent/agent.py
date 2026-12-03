@@ -184,8 +184,91 @@ def start_task(session, task):
     response.raise_for_status()
 
 
+def get_printer_jobs():
+    """Return the current Windows spooler jobs for the configured printer."""
+    try:
+        import win32print
+    except ImportError as exc:
+        raise RuntimeError(
+            "Windows printer monitoring is unavailable. Install the agent requirements."
+        ) from exc
+
+    handle = win32print.OpenPrinter(config.PRINTER_NAME)
+    try:
+        return win32print.EnumJobs(handle, 0, -1, 1)
+    finally:
+        win32print.ClosePrinter(handle)
+
+
+def wait_for_print_completion(previous_job_ids, pdf_path, timeout=1800):
+    """Wait until this submission is observed in, then leaves, the Windows queue.
+
+    A successful SumatraPDF exit only means that Windows accepted the submission.
+    QuePrint must not mark the order ready until the spooler reports completion.
+    If the job cannot be identified or the queue cannot confirm completion, fail
+    conservatively instead of reporting a premature success.
+    """
+    deadline = time.monotonic() + timeout
+    observed_ids = set()
+    last_jobs = []
+    discovery_deadline = min(deadline, time.monotonic() + 60)
+    filename = Path(pdf_path).name.lower()
+
+    while time.monotonic() < deadline:
+        jobs = get_printer_jobs()
+        current_by_id = {int(job["JobId"]): job for job in jobs}
+        new_jobs = [
+            job for job_id, job in current_by_id.items()
+            if job_id not in previous_job_ids
+        ]
+
+        # Prefer the job whose spooler document title matches the temporary PDF.
+        matching = [
+            job for job in new_jobs
+            if filename in str(job.get("pDocument", "")).lower()
+        ]
+        candidates = matching or new_jobs
+        observed_ids.update(int(job["JobId"]) for job in candidates)
+        last_jobs = jobs
+
+        for job in candidates:
+            status = int(job.get("Status", 0) or 0)
+            if status & (0x00000002 | 0x00000020 | 0x00000040 | 0x00000200 | 0x00000400):
+                raise RuntimeError(
+                    "Windows reported a printer error for this job. Check the printer "
+                    "queue, paper, and connection before retrying."
+                )
+            if status & 0x00000100:  # JOB_STATUS_COMPLETE
+                log.info("Windows spooler marked print job %s complete", job["JobId"])
+                return
+
+        if observed_ids:
+            # Windows normally removes completed jobs from the active queue.
+            remaining = observed_ids.intersection(current_by_id)
+            if not remaining:
+                log.info("Print job left the Windows queue after completion")
+                return
+        elif time.monotonic() >= discovery_deadline:
+            raise RuntimeError(
+                "The Windows print queue did not expose this submission. The document "
+                "may have been accepted, but completion could not be verified. "
+                "Check the printer queue before retrying."
+            )
+
+        time.sleep(1)
+
+    raise RuntimeError(
+        "Timed out waiting for the Windows printer queue to finish. Check the queue "
+        "and printer before retrying; QuePrint will not mark this order ready yet."
+    )
+
+
 def print_pdf(pdf_path, task):
     validate_task(task)
+    # Snapshot existing jobs so unrelated queued documents are not mistaken for
+    # this QuePrint submission.
+    previous_jobs = get_printer_jobs()
+    previous_job_ids = {int(job["JobId"]) for job in previous_jobs}
     settings = [
         f"copies={int(task['copies'])}",
         "monochrome" if task["color_mode"] == "bw" else "color",
@@ -226,9 +309,11 @@ def print_pdf(pdf_path, task):
         )
 
     log.info(
-        "SumatraPDF accepted the submission for %s; verify the printer output if needed.",
+        "SumatraPDF submitted %s; waiting for Windows printer queue completion",
         task["tracking_code"],
     )
+    wait_for_print_completion(previous_job_ids, pdf_path)
+    log.info("Printer queue confirmed completion for %s", task["tracking_code"])
 
 
 def report_result(session, task, success, error=None):

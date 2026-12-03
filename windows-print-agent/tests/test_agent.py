@@ -127,9 +127,12 @@ class PrintAgentUnitTests(unittest.TestCase):
             pdf = Path(directory) / "test.pdf"
             pdf.write_bytes(b"%PDF-1.4")
 
+            spool_job = {"JobId": 101, "Status": 0, "pDocument": "test.pdf"}
             with patch.object(agent.config, "SUMATRA_PATH", Path("C:/SumatraPDF.exe")), \
                  patch.object(agent.config, "PRINTER_NAME", "HP Smart Tank"), \
-                 patch.object(agent.subprocess, "run", return_value=completed) as run:
+                 patch.object(agent.subprocess, "run", return_value=completed) as run, \
+                 patch.object(agent, "get_printer_jobs", side_effect=[[], [spool_job], []]), \
+                 patch.object(agent.time, "sleep"):
                 agent.print_pdf(pdf, VALID_TASK)
 
         command = run.call_args.args[0]
@@ -137,6 +140,38 @@ class PrintAgentUnitTests(unittest.TestCase):
         self.assertIn("HP Smart Tank", command)
         self.assertIn("copies=2,monochrome,simplex,paper=A4", command)
         self.assertNotIn("shell", run.call_args.kwargs)
+
+
+    def test_print_waits_until_spooler_job_is_removed(self):
+        completed = Mock(returncode=0, stdout="", stderr="")
+        spool_job = {"JobId": 99, "Status": 0, "pDocument": "task.pdf"}
+        with tempfile.TemporaryDirectory() as directory:
+            pdf = Path(directory) / "task.pdf"
+            pdf.write_bytes(b"%PDF-1.4")
+
+            with patch.object(agent.config, "SUMATRA_PATH", Path("C:/SumatraPDF.exe")), \
+                 patch.object(agent.config, "PRINTER_NAME", "HP Smart Tank"), \
+                 patch.object(agent.subprocess, "run", return_value=completed), \
+                 patch.object(agent, "get_printer_jobs", side_effect=[[], [spool_job], []]) as queue, \
+                 patch.object(agent.time, "sleep"):
+                agent.print_pdf(pdf, VALID_TASK)
+
+        self.assertEqual(queue.call_count, 3)
+
+    def test_print_does_not_claim_success_when_queue_never_exposes_job(self):
+        completed = Mock(returncode=0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as directory:
+            pdf = Path(directory) / "task.pdf"
+            pdf.write_bytes(b"%PDF-1.4")
+
+            with patch.object(agent.config, "SUMATRA_PATH", Path("C:/SumatraPDF.exe")), \
+                 patch.object(agent.config, "PRINTER_NAME", "HP Smart Tank"), \
+                 patch.object(agent.subprocess, "run", return_value=completed), \
+                 patch.object(agent, "get_printer_jobs", return_value=[]), \
+                 patch.object(agent.time, "monotonic", side_effect=[0, 0, 1, 61]), \
+                 patch.object(agent.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "did not expose this submission"):
+                    agent.print_pdf(pdf, VALID_TASK)
 
     def test_process_task_reports_failure_after_printing_starts(self):
         with tempfile.TemporaryDirectory() as directory:
