@@ -78,12 +78,18 @@ if (
     raise RuntimeError("SAFETY STOP: Smoke test isolation failed.")
 
 test_email_code = {}
+test_password_reset_code = {}
 
 def capture_verification_email(email, code):
     test_email_code["email"] = email
     test_email_code["code"] = code
 
+def capture_password_reset_email(email, code):
+    test_password_reset_code["email"] = email
+    test_password_reset_code["code"] = code
+
 auth_router.send_verification_email = capture_verification_email
+auth_router.send_password_reset_email = capture_password_reset_email
 
 
 def pdf_bytes(pages=3):
@@ -161,6 +167,46 @@ with TestClient(app) as c:
     # auto dispatch (FR15) -> processing, then staff flow
     time.sleep(7)
     st = ok(c.get(f"/api/staff/jobs/{job['id']}", headers=H(admin)))["status"]; print("after dispatcher:", st); assert st == "processing"
+    # customer password reset: code is emailed, one-time, and old password stops working
+    reset_request = ok(c.post("/api/auth/password-reset/request", json={"email": email}))
+    assert "If an active QuePrint account exists" in reset_request["message"]
+    assert test_password_reset_code["email"] == email
+    ok(c.post("/api/auth/password-reset/confirm", json={
+        "email": email,
+        "code": test_password_reset_code["code"],
+        "new_password": "NewCustomerPass456!",
+    }))
+    assert c.post("/api/auth/password-reset/confirm", json={
+        "email": email,
+        "code": test_password_reset_code["code"],
+        "new_password": "AnotherPassword789!",
+    }).status_code == 400
+    assert c.post("/api/auth/login", json={"email": email, "password": "password123", "portal": "customer"}).status_code == 401
+    ok(c.post("/api/auth/login", json={"email": email, "password": "NewCustomerPass456!", "portal": "customer"}))
+
+    # admin password reset: verified email code works from the staff portal too
+    admin_email = "admin@queprint.app"
+    admin_reset_request = ok(c.post(
+        "/api/auth/password-reset/request", json={"email": admin_email}
+    ))
+    assert "If an active QuePrint account exists" in admin_reset_request["message"]
+    assert test_password_reset_code["email"] == admin_email
+    ok(c.post("/api/auth/password-reset/confirm", json={
+        "email": admin_email,
+        "code": test_password_reset_code["code"],
+        "new_password": "NewAdminPass456!",
+    }))
+    admin = ok(c.post("/api/auth/login", json={
+        "email": admin_email,
+        "password": "NewAdminPass456!",
+        "portal": "staff",
+    }))['token']
+    assert c.post("/api/auth/login", json={
+        "email": admin_email,
+        "password": "ChangeMe123!",
+        "portal": "staff",
+    }).status_code == 401
+
     assert c.get(f"/api/staff/jobs/{job['id']}/file", headers=H(admin)).headers["content-type"] == "application/pdf"
     assert c.patch(f"/api/staff/jobs/{job['id']}/status", json={"status": "completed"}, headers=H(admin)).status_code == 409
     ok(c.patch(f"/api/staff/jobs/{job['id']}/status", json={"status": "ready"}, headers=H(admin)))

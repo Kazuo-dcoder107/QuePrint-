@@ -10,13 +10,15 @@ from sqlalchemy.orm import Session
 
 from .. import config
 from ..database import get_db
-from ..email_service import send_verification_email
-from ..models import EmailVerification, User, utcnow
+from ..email_service import send_password_reset_email, send_verification_email
+from ..models import EmailVerification, PasswordReset, User, utcnow
 from ..schemas import (
     LoginIn,
     RegisterIn,
     ResendVerificationIn,
     VerifyEmailIn,
+    PasswordResetRequestIn,
+    PasswordResetConfirmIn,
 )
 from ..security import (
     create_token,
@@ -26,6 +28,7 @@ from ..security import (
     throttle_clear,
     throttle_fail,
     verify_password,
+    throttle_clear_email,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -220,3 +223,81 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
 @router.get("/me")
 def me(user: User = Depends(current_user)):
     return user_out(user)
+
+
+@router.post("/password-reset/request")
+def request_password_reset(
+    data: PasswordResetRequestIn,
+    db: Session = Depends(get_db),
+):
+    """Send a one-time reset code to any active QuePrint account without disclosing whether it exists."""
+    email = str(data.email).lower()
+    user = db.scalar(
+        select(User).where(
+            User.email == email,
+            User.is_active.is_(True),
+        )
+    )
+    generic = {
+        "message": "If an active QuePrint account exists for that email, a password reset code will be sent."
+    }
+    if not user:
+        return generic
+
+    reset = db.scalar(
+        select(PasswordReset).where(PasswordReset.user_id == user.id)
+    )
+    now = utcnow()
+    if reset:
+        elapsed = (now - as_utc(reset.last_sent_at)).total_seconds()
+        if elapsed < RESEND_SECONDS:
+            return generic
+    else:
+        reset = PasswordReset(user_id=user.id)
+        db.add(reset)
+
+    code = generate_code()
+    reset.code_hash = hash_code(user.id, code)
+    reset.expires_at = now + timedelta(minutes=CODE_MINUTES)
+    reset.attempts = 0
+    reset.last_sent_at = now
+    db.commit()
+
+    send_password_reset_email(user.email, code)
+    return generic
+
+
+@router.post("/password-reset/confirm")
+def confirm_password_reset(
+    data: PasswordResetConfirmIn,
+    db: Session = Depends(get_db),
+):
+    email = str(data.email).lower()
+    user = db.scalar(
+        select(User).where(
+            User.email == email,
+            User.is_active.is_(True),
+        )
+    )
+    if not user:
+        raise HTTPException(400, "Invalid or expired password reset code.")
+
+    reset = db.scalar(
+        select(PasswordReset).where(PasswordReset.user_id == user.id)
+    )
+    if not reset or as_utc(reset.expires_at) <= utcnow():
+        raise HTTPException(400, "Invalid or expired password reset code.")
+    if reset.attempts >= MAX_CODE_ATTEMPTS:
+        raise HTTPException(429, "Too many incorrect codes. Request a new reset code.")
+
+    expected = hash_code(user.id, data.code)
+    if not hmac.compare_digest(reset.code_hash, expected):
+        reset.attempts += 1
+        db.commit()
+        raise HTTPException(400, "Invalid or expired password reset code.")
+
+    user.password_hash = hash_password(data.new_password)
+    db.delete(reset)
+    db.commit()
+    throttle_clear_email(email)
+    return {"message": "Your password has been reset. You can now sign in."}

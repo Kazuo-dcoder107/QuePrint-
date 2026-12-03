@@ -84,3 +84,11 @@ def require_print_agent(
         raise HTTPException(401, "Invalid Print Agent credentials.")
 
     return True
+
+
+def throttle_clear_email(email: str):
+    """Clear login failures for an email after a verified password reset."""
+    prefix = f"{email.lower()}|"
+    for key in list(_fails):
+        if key.startswith(prefix):
+            _fails.pop(key, None)

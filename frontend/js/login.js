@@ -13,6 +13,7 @@
 
   let mode = "login";
   let pendingEmail = "";
+  let resetEmail = "";
 
   const side = h("aside", { class: "auth-brand" },
     logo("QuePrint"),
@@ -128,6 +129,79 @@
     code.focus();
   }
 
+
+  function drawPasswordResetRequest() {
+    clear(card);
+    const email = h("input", { type: "email", required: true, autocomplete: "email", value: resetEmail });
+    const err = h("p", { class: "small", style: "color:var(--magenta);min-height:1.2em", role: "alert" });
+    const btn = h("button", { class: "btn primary", type: "submit" }, "Send reset code");
+    const form = h("form", {
+      class: "stack",
+      onsubmit: (e) => {
+        e.preventDefault();
+        busy(btn, "Sending", async () => {
+          try {
+            resetEmail = email.value.trim().toLowerCase();
+            const r = await api("/auth/password-reset/request", { method: "POST", body: { email: resetEmail } });
+            err.textContent = r.message || "If an active QuePrint account exists, a reset code will be sent.";
+            drawPasswordResetConfirm();
+          } catch (x) { err.textContent = x.message; }
+        });
+      },
+    }, field("Email", email), err, btn);
+    card.append(
+      h("h2", null, "Reset your password"),
+      h("p", { class: "muted" }, staff
+        ? "Enter the email address associated with your QuePrint staff or admin account."
+        : "Enter the email address associated with your QuePrint customer account."),
+      form,
+      h("p", { class: "small" }, h("button", { class: "link", type: "button", onclick: () => draw() }, "Back to sign in")),
+    );
+    email.focus();
+  }
+
+  function drawPasswordResetConfirm() {
+    clear(card);
+    const code = h("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6, minlength: 6, pattern: "[0-9]{6}", required: true });
+    const password = h("input", { type: "password", autocomplete: "new-password", minlength: 8, maxlength: 128, required: true });
+    const confirm = h("input", { type: "password", autocomplete: "new-password", minlength: 8, maxlength: 128, required: true });
+    const err = h("p", { class: "small", style: "color:var(--magenta);min-height:1.2em", role: "alert" });
+    const btn = h("button", { class: "btn primary", type: "submit" }, "Reset password");
+    const form = h("form", {
+      class: "stack",
+      onsubmit: (e) => {
+        e.preventDefault();
+        err.textContent = "";
+        if (password.value !== confirm.value) { err.textContent = "The passwords do not match."; return; }
+        busy(btn, "Resetting", async () => {
+          try {
+            const r = await api("/auth/password-reset/confirm", {
+              method: "POST",
+              body: { email: resetEmail, code: code.value.trim(), new_password: password.value },
+            });
+            mode = "login";
+            draw();
+            const notice = h("p", { class: "small", style: "color:var(--cyan)", role: "status" }, r.message);
+            card.append(notice);
+          } catch (x) { err.textContent = x.message; }
+        });
+      },
+    },
+      h("p", { class: "small muted" }, "Enter the 6-digit code sent to ", resetEmail, ". It expires in 10 minutes."),
+      field("Reset code", code),
+      field("New password", password, "At least 8 characters."),
+      field("Confirm new password", confirm),
+      err, btn,
+    );
+    card.append(
+      h("h2", null, "Choose a new password"),
+      form,
+      h("p", { class: "small" }, h("button", { class: "link", type: "button", onclick: drawPasswordResetRequest }, "Request another code")),
+      h("p", { class: "small" }, h("button", { class: "link", type: "button", onclick: () => draw() }, "Back to sign in")),
+    );
+    code.focus();
+  }
+
   function draw() {
     clear(card);
 
@@ -226,6 +300,8 @@
             ? "Sign in to send documents and track your orders."
             : "Create an account and verify your email to get started."),
       form,
+      mode === "login" && h("p", { class: "small" },
+        h("button", { class: "link", type: "button", onclick: drawPasswordResetRequest }, "Forgot password?")),
       !staff && h("p", { class: "small" },
         mode === "login" ? "New here? " : "Already registered? ",
         h("button", {
