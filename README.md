@@ -231,7 +231,7 @@ MIN\_PICKUP\_MINUTES=30
 SHOP\_NAME=QuePrint
 
 
-# Gmail SMTP email verification (use a Google App Password)
+# Gmail SMTP password recovery (use a Google App Password)
 SMTP\_HOST=smtp.gmail.com
 SMTP\_PORT=587
 SMTP\_USERNAME=
@@ -245,7 +245,7 @@ SMTP\_USE\_TLS=true
 
 Use your actual database and Supabase configuration locally. Never commit `.env` or expose secret credentials.
 
-Customer registration requires email verification. For Gmail, enable 2-Step Verification on the sending Google account and use a Google App Password for `SMTP_PASSWORD`; set `SMTP_USERNAME` and `SMTP_FROM_EMAIL` to the sending Gmail address. Keep the App Password private and never commit it.
+Customer registration does not require email verification; new accounts are activated immediately. SMTP is used only for password-reset emails. For Gmail, enable 2-Step Verification on the sending Google account and use a Google App Password for `SMTP_PASSWORD`; set `SMTP_USERNAME` and `SMTP_FROM_EMAIL` to the sending Gmail address. Keep the App Password private and never commit it. Note: Render Free blocks outbound SMTP, so password-reset emails require an HTTPS email provider or a hosting plan that permits SMTP.
 
 
 

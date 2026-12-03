@@ -1,5 +1,5 @@
 
-/* Customer email verification and shared customer/staff sign-in. */
+/* Shared customer/staff sign-in and password recovery. */
 (() => {
   const staff = PORTAL === "staff";
   const dest = staff ? "/staff/index.html" : "/index.html#new";
@@ -12,7 +12,6 @@
   Auth.clear();
 
   let mode = "login";
-  let pendingEmail = "";
   let resetEmail = "";
 
   const side = h("aside", { class: "auth-brand" },
@@ -27,108 +26,6 @@
   function showMessage(err, message) {
     err.textContent = message || "";
   }
-
-  function drawVerification() {
-    clear(card);
-
-    const code = h("input", {
-      id: "verification-code",
-      type: "text",
-      inputmode: "numeric",
-      autocomplete: "one-time-code",
-      maxlength: 6,
-      minlength: 6,
-      pattern: "[0-9]{6}",
-      required: true,
-    });
-
-    const err = h("p", {
-      class: "small",
-      style: "color:var(--magenta);min-height:1.2em",
-      role: "alert",
-    });
-
-    const verifyBtn = h("button", {
-      class: "btn primary",
-      type: "submit",
-    }, "Verify email");
-
-    const form = h("form", {
-      class: "stack",
-      onsubmit: (e) => {
-        e.preventDefault();
-        err.textContent = "";
-
-        busy(verifyBtn, "Verifying", async () => {
-          try {
-            const r = await api("/auth/verify", {
-              method: "POST",
-              body: {
-                email: pendingEmail,
-                code: code.value.trim(),
-              },
-            });
-
-            if (!okRole(r.user)) {
-              throw new Error("This account cannot sign in here.");
-            }
-
-            Auth.set(r.token, r.user);
-            location.replace(dest);
-          } catch (x) {
-            showMessage(err, x.message);
-          }
-        });
-      },
-    },
-      field("6-digit verification code", code),
-      h("p", { class: "small muted" },
-        "Enter the code sent to ", pendingEmail,
-        ". It expires in 10 minutes."),
-      err,
-      verifyBtn);
-
-    const resendBtn = h("button", {
-      class: "btn",
-      type: "button",
-      onclick: () => {
-        err.textContent = "";
-
-        busy(resendBtn, "Sending", async () => {
-          try {
-            const r = await api("/auth/resend-verification", {
-              method: "POST",
-              body: { email: pendingEmail },
-            });
-            showMessage(err, r.message);
-          } catch (x) {
-            showMessage(err, x.message);
-          }
-        });
-      },
-    }, "Resend code");
-
-    card.append(
-      h("h2", null, "Verify your email"),
-      h("p", { class: "muted" },
-        "Check your inbox for your QuePrint verification code."),
-      form,
-      resendBtn,
-      h("p", { class: "small" },
-        h("button", {
-          class: "link",
-          type: "button",
-          onclick: () => {
-            mode = "login";
-            pendingEmail = "";
-            draw();
-          },
-        }, "Back to sign in")),
-    );
-
-    code.focus();
-  }
-
 
   function drawPasswordResetRequest() {
     clear(card);
@@ -274,8 +171,12 @@
               },
             });
 
-            pendingEmail = r.email || email.value.trim().toLowerCase();
-            drawVerification();
+            if (!okRole(r.user)) {
+              throw new Error("This account cannot sign in here.");
+            }
+            Auth.set(r.token, r.user);
+            location.replace(dest);
+            return;
           } catch (x) {
             showMessage(err, x.message);
           }

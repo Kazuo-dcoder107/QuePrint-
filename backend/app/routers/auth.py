@@ -10,13 +10,11 @@ from sqlalchemy.orm import Session
 
 from .. import config
 from ..database import get_db
-from ..email_service import send_password_reset_email, send_verification_email
+from ..email_service import send_password_reset_email
 from ..models import EmailVerification, PasswordReset, User, utcnow
 from ..schemas import (
     LoginIn,
     RegisterIn,
-    ResendVerificationIn,
-    VerifyEmailIn,
     PasswordResetRequestIn,
     PasswordResetConfirmIn,
 )
@@ -37,7 +35,6 @@ CODE_MINUTES = 10
 RESEND_SECONDS = 60
 MAX_CODE_ATTEMPTS = 5
 
-
 def user_out(u: User):
     return {
         "id": u.id,
@@ -45,10 +42,6 @@ def user_out(u: User):
         "full_name": u.full_name,
         "role": u.role,
     }
-
-
-def generate_code() -> str:
-    return f"{secrets.randbelow(1_000_000):06d}"
 
 
 def hash_code(user_id: int, code: str) -> str:
@@ -68,7 +61,7 @@ def as_utc(value: datetime) -> datetime:
 
 @router.post("/register", status_code=201)
 def register(data: RegisterIn, db: Session = Depends(get_db)):
-    """Create an inactive customer account and email a verification code."""
+    """Create and activate a customer account immediately; email verification is disabled."""
     email = str(data.email).lower()
 
     if db.scalar(select(User.id).where(User.email == email)):
@@ -79,114 +72,17 @@ def register(data: RegisterIn, db: Session = Depends(get_db)):
         full_name=data.full_name.strip(),
         password_hash=hash_password(data.password),
         role="customer",
-        is_active=False,
+        is_active=True,
     )
     db.add(user)
-    db.flush()
-
-    now = utcnow()
-    code = generate_code()
-
-    verification = EmailVerification(
-        user_id=user.id,
-        code_hash=hash_code(user.id, code),
-        expires_at=now + timedelta(minutes=CODE_MINUTES),
-        attempts=0,
-        last_sent_at=now,
-    )
-    db.add(verification)
     db.commit()
-
-    send_verification_email(user.email, code)
-
-    return {
-        "message": "A verification code has been sent to your email.",
-        "email": user.email,
-    }
-
-
-@router.post("/verify")
-def verify_email(data: VerifyEmailIn, db: Session = Depends(get_db)):
-    email = str(data.email).lower()
-
-    user = db.scalar(select(User).where(User.email == email))
-    if not user or user.role != "customer" or user.is_active:
-        raise HTTPException(400, "Invalid or expired verification request.")
-
-    verification = db.scalar(
-        select(EmailVerification).where(
-            EmailVerification.user_id == user.id
-        )
-    )
-    if not verification:
-        raise HTTPException(400, "Invalid or expired verification request.")
-
-    if as_utc(verification.expires_at) <= utcnow():
-        raise HTTPException(400, "Verification code expired. Request a new one.")
-
-    if verification.attempts >= MAX_CODE_ATTEMPTS:
-        raise HTTPException(429, "Too many incorrect codes. Request a new code.")
-
-    expected = hash_code(user.id, data.code)
-    if not hmac.compare_digest(verification.code_hash, expected):
-        verification.attempts += 1
-        db.commit()
-        raise HTTPException(400, "Incorrect verification code.")
-
-    user.is_active = True
-    db.delete(verification)
-    db.commit()
+    db.refresh(user)
 
     return {
         "token": create_token(user),
         "user": user_out(user),
+        "message": "Your account has been created successfully.",
     }
-
-
-@router.post("/resend-verification")
-def resend_verification(
-    data: ResendVerificationIn,
-    db: Session = Depends(get_db),
-):
-    email = str(data.email).lower()
-    user = db.scalar(select(User).where(User.email == email))
-
-    # Avoid revealing whether an account exists or is already verified.
-    if not user or user.role != "customer" or user.is_active:
-        return {
-            "message": "If your account needs verification, a new code will be sent."
-        }
-
-    verification = db.scalar(
-        select(EmailVerification).where(
-            EmailVerification.user_id == user.id
-        )
-    )
-    if not verification:
-        return {
-            "message": "If your account needs verification, a new code will be sent."
-        }
-
-    now = utcnow()
-    elapsed = (now - as_utc(verification.last_sent_at)).total_seconds()
-
-    if elapsed < RESEND_SECONDS:
-        wait = RESEND_SECONDS - int(elapsed)
-        raise HTTPException(
-            429,
-            f"Please wait {wait} seconds before requesting another code.",
-        )
-
-    code = generate_code()
-    verification.code_hash = hash_code(user.id, code)
-    verification.expires_at = now + timedelta(minutes=CODE_MINUTES)
-    verification.attempts = 0
-    verification.last_sent_at = now
-    db.commit()
-
-    send_verification_email(user.email, code)
-
-    return {"message": "A new verification code has been sent."}
 
 
 @router.post("/login")
@@ -197,6 +93,19 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
     throttle_check(key)
 
     user = db.scalar(select(User).where(User.email == email))
+    # Accounts created by the old email-verification flow are pending only if
+    # they still have a matching verification row. Activate those legacy
+    # registrations on their first valid login; do not reactivate disabled staff.
+    if user and not user.is_active and user.role == "customer":
+        legacy_pending = db.scalar(
+            select(EmailVerification).where(EmailVerification.user_id == user.id)
+        )
+        if legacy_pending:
+            user.is_active = True
+            db.delete(legacy_pending)
+            db.commit()
+            db.refresh(user)
+
     if not user or not user.is_active or not verify_password(
         data.password, user.password_hash
     ):

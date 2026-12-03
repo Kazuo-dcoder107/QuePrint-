@@ -21,7 +21,7 @@ def _send_email(to_email: str, subject: str, body: str):
         logger.error("SMTP is not configured; missing environment variables: %s", ", ".join(missing))
         raise HTTPException(
             503,
-            "Email verification is temporarily unavailable. Please try again later.",
+            "Email delivery is temporarily unavailable. Please try again later.",
         )
 
     message = EmailMessage()
@@ -60,14 +60,6 @@ def _send_email(to_email: str, subject: str, body: str):
             503,
             "We could not send your email. Please check the email service configuration and try again.",
         )
-
-def send_verification_email(to_email: str, code: str):
-    _send_email(
-        to_email,
-        "Your QuePrint verification code",
-        f"""Hello,\n\nYour QuePrint verification code is:\n\n{code}\n\nThis code expires in 10 minutes.\n\nIf you did not create a QuePrint account, you can ignore this email.\n\nQuePrint\n""",
-    )
-
 
 def send_password_reset_email(to_email: str, code: str):
     _send_email(

@@ -77,18 +77,12 @@ if (
 ):
     raise RuntimeError("SAFETY STOP: Smoke test isolation failed.")
 
-test_email_code = {}
 test_password_reset_code = {}
-
-def capture_verification_email(email, code):
-    test_email_code["email"] = email
-    test_email_code["code"] = code
 
 def capture_password_reset_email(email, code):
     test_password_reset_code["email"] = email
     test_password_reset_code["code"] = code
 
-auth_router.send_verification_email = capture_verification_email
 auth_router.send_password_reset_email = capture_password_reset_email
 
 
@@ -119,18 +113,9 @@ with TestClient(app) as c:
         201,
     )
 
-    assert registration["email"] == email
-    assert test_email_code["email"] == email
-
-    cust = ok(
-        c.post(
-            "/api/auth/verify",
-            json={
-                "email": email,
-                "code": test_email_code["code"],
-            },
-        )
-    )["token"]
+    assert registration["user"]["email"] == email
+    assert registration["user"]["role"] == "customer"
+    cust = registration["token"]
     admin = ok(c.post("/api/auth/login", json={"email": "admin@queprint.app", "password": "ChangeMe123!"}))["token"]
     # portal separation: each account only signs in on its own portal
     assert c.post("/api/auth/login", json={"email": email, "password": "password123", "portal": "staff"}).status_code == 403
