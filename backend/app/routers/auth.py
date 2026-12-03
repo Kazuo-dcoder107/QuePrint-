@@ -261,9 +261,20 @@ def request_password_reset(
     reset.expires_at = now + timedelta(minutes=CODE_MINUTES)
     reset.attempts = 0
     reset.last_sent_at = now
-    db.commit()
 
-    send_password_reset_email(user.email, code)
+    # Send before committing the new code. If SMTP fails, rollback so the
+    # customer/admin is not locked out by a reset-code cooldown for an email
+    # that was never delivered.
+    try:
+        send_password_reset_email(user.email, code)
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
     return generic
 
 
