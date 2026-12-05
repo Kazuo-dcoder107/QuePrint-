@@ -46,7 +46,6 @@
         });
       },
     }, field("Email", email), err, btn);
-
     card.append(
       h("h2", null, "Reset your password"),
       h("p", { class: "muted" }, staff
@@ -65,17 +64,12 @@
     const confirm = h("input", { type: "password", autocomplete: "new-password", minlength: 8, maxlength: 128, required: true });
     const err = h("p", { class: "small", style: "color:var(--magenta);min-height:1.2em", role: "alert" });
     const btn = h("button", { class: "btn primary", type: "submit" }, "Reset password");
-
     const form = h("form", {
       class: "stack",
       onsubmit: (e) => {
         e.preventDefault();
         err.textContent = "";
-        if (password.value !== confirm.value) {
-          err.textContent = "The passwords do not match.";
-          return;
-        }
-
+        if (password.value !== confirm.value) { err.textContent = "The passwords do not match."; return; }
         busy(btn, "Resetting", async () => {
           try {
             const r = await api("/auth/password-reset/confirm", {
@@ -86,9 +80,7 @@
             draw();
             const notice = h("p", { class: "small", style: "color:var(--cyan)", role: "status" }, r.message);
             card.append(notice);
-          } catch (x) {
-            err.textContent = x.message;
-          }
+          } catch (x) { err.textContent = x.message; }
         });
       },
     },
@@ -96,10 +88,8 @@
       field("Reset code", code),
       field("New password", password, "At least 8 characters."),
       field("Confirm new password", confirm),
-      err,
-      btn,
+      err, btn,
     );
-
     card.append(
       h("h2", null, "Choose a new password"),
       form,
@@ -184,7 +174,6 @@
             if (!okRole(r.user)) {
               throw new Error("This account cannot sign in here.");
             }
-
             Auth.set(r.token, r.user);
             location.replace(dest);
             return;
@@ -205,20 +194,16 @@
       h("h2", null,
         staff ? "Staff sign in"
           : mode === "login" ? "Sign in" : "Create your account"),
-
       h("p", { class: "muted" },
         staff
           ? "Use the account your shop admin created for you."
           : mode === "login"
             ? "Sign in to send documents and track your orders."
             : "Create an account and verify your email to get started."),
-
       form,
-
       mode === "login" && h("p", { class: "small" },
         h("button", { class: "link", type: "button", onclick: drawPasswordResetRequest }, "Forgot password?")),
-
-      ...(!staff && [h("p", { class: "small" },
+      !staff && h("p", { class: "small" },
         mode === "login" ? "New here? " : "Already registered? ",
         h("button", {
           class: "link",
@@ -227,19 +212,17 @@
             mode = mode === "login" ? "register" : "login";
             draw();
           },
-        }, mode === "login" ? "Create an account" : "Sign in"))]),
-
+        }, mode === "login" ? "Create an account" : "Sign in")),
       h("p", { class: "small muted" },
         staff ? "Not staff? " : "Shop staff? ",
         h("a", {
           href: staff ? "/login.html" : "/staff/login.html",
         }, staff ? "Customer sign in" : "Staff sign in")),
-
-      ...(!staff && [h("p", { class: "small" },
+      !staff && h("p", { class: "small" },
         h("a", { href: "/index.html#queue" }, "See the live queue"),
         " or ",
         h("a", { href: "/index.html#track" }, "track an order"),
-        " without signing in.")]),
+        " without signing in."),
     );
 
     email.focus();
