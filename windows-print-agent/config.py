@@ -26,10 +26,8 @@ AGENT_ID = os.getenv(
 
 AGENT_KEY = os.getenv("QUEPRINT_PRINT_AGENT_KEY", "").strip()
 
-PRINTER_NAME = os.getenv(
-    "QUEPRINT_PRINTER_NAME",
-    "HP Smart Tank 210-220 series [HP8F59FC]",
-).strip()
+# Leave empty to use this PC's Windows default printer (resolved at startup).
+PRINTER_NAME = os.getenv("QUEPRINT_PRINTER_NAME", "").strip()
 
 _local_app_data = os.getenv("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
 SUMATRA_PATH = Path(

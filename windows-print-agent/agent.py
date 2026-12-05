@@ -53,8 +53,30 @@ def check_configuration():
     if not config.SUMATRA_PATH.is_file():
         raise RuntimeError(f"SumatraPDF not found: {config.SUMATRA_PATH}")
 
+    resolve_printer()
+
+
+def resolve_printer():
+    """Use the configured printer, or the Windows default; fail early if it is unknown."""
+    try:
+        import win32print
+    except ImportError as exc:
+        raise RuntimeError(
+            "pywin32 is not installed. Run: pip install -r requirements.txt"
+        ) from exc
+
+    flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
+    names = [p[2] for p in win32print.EnumPrinters(flags)]
+
     if not config.PRINTER_NAME:
-        raise RuntimeError("Printer name is not configured.")
+        config.PRINTER_NAME = win32print.GetDefaultPrinter()
+        log.info("QUEPRINT_PRINTER_NAME not set; using Windows default printer.")
+
+    if config.PRINTER_NAME not in names:
+        raise RuntimeError(
+            f"Printer '{config.PRINTER_NAME}' was not found. "
+            f"Installed printers: {names}. Set QUEPRINT_PRINTER_NAME to one of them exactly."
+        )
 
 
 def validate_task(task):
@@ -270,7 +292,7 @@ def print_pdf(pdf_path, task):
     previous_jobs = get_printer_jobs()
     previous_job_ids = {int(job["JobId"]) for job in previous_jobs}
     settings = [
-        f"copies={int(task['copies'])}",
+        f"{int(task['copies'])}x",
         "monochrome" if task["color_mode"] == "bw" else "color",
         "duplex" if task["sides"] == "double" else "simplex",
         f"paper={task['paper_size']}",

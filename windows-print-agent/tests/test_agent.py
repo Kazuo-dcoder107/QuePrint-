@@ -138,7 +138,7 @@ class PrintAgentUnitTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertIn("-print-to", command)
         self.assertIn("HP Smart Tank", command)
-        self.assertIn("copies=2,monochrome,simplex,paper=A4", command)
+        self.assertIn("2x,monochrome,simplex,paper=A4", command)
         self.assertNotIn("shell", run.call_args.kwargs)
 
 
